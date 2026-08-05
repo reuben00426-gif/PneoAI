@@ -1,0 +1,105 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String         @id @default(uuid())
+  email              String         @unique
+  password           String
+  plan               String         @default("free")
+  subscriptionStatus String         @default("inactive")
+  expiresAt          DateTime?
+  createdAt          DateTime       @default(now())
+  automations        Automation[]
+  executionJobs      ExecutionJob[]
+  aiJobs             AiJob[]
+}
+
+model Automation {
+  id            String         @id @default(uuid())
+  userId        String?
+  name          String
+  trigger       String
+  triggerType   String         @default("manual")
+  action        String
+  webhookSecret String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  user          User?          @relation(fields: [userId], references: [id])
+  executionJobs ExecutionJob[]
+  logs          Log[]
+
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model Log {
+  id            String     @id @default(uuid())
+  automationId  String
+  message       String
+  status        String     @default("success")
+  jobId         String?
+  retryCount    Int        @default(0)
+  executionTime Float?
+  errorMessage  String?
+  createdAt     DateTime   @default(now())
+  automation    Automation @relation(fields: [automationId], references: [id])
+
+  @@index([automationId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([jobId])
+}
+
+model ExecutionJob {
+  id           String     @id @default(uuid())
+  bullJobId    String?
+  automationId String
+  userId       String
+  status       String     @default("queued")
+  retryCount   Int        @default(0)
+  maxRetries   Int        @default(3)
+  payload      String?
+  result       String?
+  error        String?
+  source       String     @default("manual")
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  automation   Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([automationId])
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model AiJob {
+  id          String    @id @default(uuid())
+  bullJobId   String?
+  userId      String
+  prompt      String
+  context     String?
+  status      String    @default("queued")
+  retryCount  Int       @default(0)
+  maxRetries  Int       @default(3)
+  result      String?
+  error       String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+  @@index([bullJobId])
+}

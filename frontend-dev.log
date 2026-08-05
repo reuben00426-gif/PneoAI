@@ -1,0 +1,16 @@
+
+> automation-saas-frontend@0.1.0 dev
+> next dev --hostname 127.0.0.1 -p 3000
+
+  ▲ Next.js 14.2.5
+  - Local:        http://127.0.0.1:3000
+  - Network:      http://127.0.0.1:3000
+
+ ✓ Starting...
+ ✓ Ready in 3.7s
+ ○ Compiling /profile ...
+ ✓ Compiled /profile in 3.2s (338 modules)
+ GET /profile 200 in 3368ms
+ GET /pricing 200 in 3554ms
+ ✓ Compiled /automations/[id] in 428ms (334 modules)
+ GET /automations/b8101175-82b9-4463-847a-c295abef0430 200 in 542ms

@@ -1,0 +1,60 @@
+# fly.toml - Fly.io Deployment Config
+# Deploy with: flyctl deploy
+
+app = "automation-saas"
+primary_region = "sjc"  # San Jose, CA (change as needed)
+
+[build]
+  builder = "heroku"
+  buildpacks = ["heroku/nodejs"]
+
+[env]
+  NODE_ENV = "production"
+  TRUST_PROXY = "1"
+
+[processes]
+  web = "node backend/server.js"
+  worker = "node backend/workers/automationWorker.js"
+  whatsapp = "node backend/workers/whatsappWorker.js"
+  ai = "node backend/workers/aiWorker.js"
+
+[[services]]
+  protocol = "tcp"
+  internal_port = 5000
+  processes = ["web"]
+  [services.concurrency]
+    type = "connections"
+    hard_limit = 1000
+    soft_limit = 100
+
+  [[services.ports]]
+    number = 80
+    handlers = ["http"]
+    force_https = true
+
+  [[services.ports]]
+    number = 443
+    handlers = ["tls", "http"]
+
+  [services.http_checks]
+    enabled = true
+    grace_period = "10s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/health"
+    protocol = "http"
+    success_threshold = 1
+    failure_threshold = 2
+
+[metrics]
+  port = 9090
+
+# Set secrets via: flyctl secrets set KEY=VALUE
+# Required secrets:
+# - DATABASE_URL
+# - REDIS_URL
+# - JWT_SECRET
+# - All API keys (WhatsApp, Paddle, OpenAI)
+# - FRONTEND_URL
+# - API_BASE_URL

@@ -1,0 +1,52 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+}
+
+model User {
+  id                 String       @id @default(uuid())
+  email              String       @unique
+  password           String
+  plan               String       @default("free")
+  subscriptionStatus String       @default("inactive")
+  expiresAt          DateTime?
+  createdAt          DateTime     @default(now())
+  automations        Automation[]
+}
+
+model Automation {
+  id            String   @id @default(uuid())
+  user          User?    @relation(fields: [userId], references: [id])
+  userId        String?
+  name          String
+  trigger       String
+  triggerType   String   @default("manual")
+  action        String
+  webhookSecret String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  logs          Log[]
+}
+
+model Log {
+  id           String      @id @default(uuid())
+  automation   Automation  @relation(fields: [automationId], references: [id])
+  automationId String
+  message      String
+  status       String      @default("success")
+  createdAt    DateTime    @default(now())
+}
+
+model AiJob {
+  id        String   @id @default(cuid())
+  userId    String
+  prompt    String
+  context   String?
+  status    String   @default("queued")
+  bullJobId String?
+  createdAt DateTime @default(now())
+}

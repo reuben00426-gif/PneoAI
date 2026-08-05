@@ -1,0 +1,4 @@
+ALTER TABLE "User"
+ADD COLUMN "plan" TEXT NOT NULL DEFAULT 'free',
+ADD COLUMN "subscriptionStatus" TEXT NOT NULL DEFAULT 'inactive',
+ADD COLUMN "expiresAt" TIMESTAMP(3);

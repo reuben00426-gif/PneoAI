@@ -1,0 +1,59 @@
+# Render.com Deployment Config
+# Place as render.yaml in root of repository
+
+services:
+  - type: web
+    name: automation-saas-backend
+    plan: standard
+    runtime: node
+    buildCommand: cd backend && npm install && npx prisma migrate deploy --schema=prisma/schema.prisma
+    startCommand: node backend/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: TRUST_PROXY
+        value: 1
+    envVarGroups:
+      - id: production
+        # Set these values in Render dashboard:
+        # DATABASE_URL (from PostgreSQL)
+        # REDIS_URL (from Redis provider)
+        # JWT_SECRET (generated: openssl rand -base64 32)
+        # WHATSAPP_ACCESS_TOKEN
+        # WHATSAPP_PHONE_NUMBER_ID
+        # WHATSAPP_VERIFY_TOKEN
+        # WHATSAPP_APP_SECRET
+        # PADDLE_API_KEY
+        # PADDLE_WEBHOOK_SECRET
+        # OPENAI_API_KEY
+        # FRONTEND_URL
+        # API_BASE_URL
+
+  - type: background
+    name: automation-worker
+    plan: standard
+    runtime: node
+    buildCommand: cd backend && npm install && npx prisma generate --schema=prisma/schema.prisma
+    startCommand: node backend/workers/automationWorker.js
+    envGroups:
+      - id: production
+
+  - type: background
+    name: whatsapp-worker
+    plan: standard
+    runtime: node
+    buildCommand: cd backend && npm install && npx prisma generate --schema=prisma/schema.prisma
+    startCommand: node backend/workers/whatsappWorker.js
+    envGroups:
+      - id: production
+
+  - type: background
+    name: ai-worker
+    plan: standard
+    runtime: node
+    buildCommand: cd backend && npm install && npx prisma generate --schema=prisma/schema.prisma
+    startCommand: node backend/workers/aiWorker.js
+    envGroups:
+      - id: production

@@ -1,3 +1,5 @@
+const { classifyError } = require("./errorClassification");
+
 const errorHandler = (error, req, res, next) => {
   if (res.headersSent) {
     return next(error);
@@ -12,11 +14,13 @@ const errorHandler = (error, req, res, next) => {
         ? "Something went wrong. Please try again."
         : error.message || "Invalid request";
 
+  const diagnostic = classifyError(error);
   console.error("Request error:", {
     method: req.method,
-    path: req.originalUrl,
+    path: req.path,
     statusCode: safeStatusCode,
-    message: error.message,
+    errorKind: diagnostic.kind,
+    prismaCode: diagnostic.code,
   });
 
   return res.status(safeStatusCode).json({ error: message });

@@ -141,7 +141,6 @@ export default function AutomationsPage() {
           executionJobId: data.executionJobId,
           bullJobId: data.bullJobId,
           queuedAt: new Date(),
-          fallback: data.fallback || false,
         },
       }));
 
@@ -270,7 +269,7 @@ export default function AutomationsPage() {
                 value={formData.name}
                 onChange={handleInputChange}
                 disabled={submitting}
-                placeholder="e.g., Send Welcome Email"
+                placeholder="e.g., Record new signup"
                 required
                 style={{
                   width: "100%",
@@ -328,7 +327,7 @@ export default function AutomationsPage() {
                 value={formData.action}
                 onChange={handleInputChange}
                 disabled={submitting}
-                placeholder="e.g., log:User registered or message:Welcome!"
+                placeholder={formData.triggerType === "whatsapp_message" ? "e.g., reply:Welcome!" : "e.g., log:User registered"}
                 required
                 style={{
                   width: "100%",
@@ -346,7 +345,9 @@ export default function AutomationsPage() {
                   display: "block",
                 }}
               >
-                Supported actions: log, message, save_log
+                {formData.triggerType === "whatsapp_message"
+                  ? "WhatsApp triggers can send a reply or record an internal log."
+                  : "Manual and generic webhook triggers can record an internal log only; message delivery is WhatsApp-only."}
               </small>
             </div>
 

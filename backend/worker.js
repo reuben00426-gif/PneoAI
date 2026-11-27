@@ -11,7 +11,7 @@ const {
   waitForRedisReady,
 } = require("./queue/config");
 const prisma = require("./prismaClient");
-const { initializeQueues } = require("./queue/service");
+const { initializeQueues, closeQueues } = require("./queue/service");
 const {
   processAutomationExecution,
   processWhatsAppMessage,
@@ -29,7 +29,7 @@ let aiWorker;
 
 const attachQueueLogging = (queueName, queue) => {
   queue.on("error", (err) => {
-    console.error(`Queue error [${queueName}]:`, err);
+    console.error(`Queue error [${queueName}]:`, { errorCode: err.code || err.name || "queue_error" });
   });
 };
 
@@ -43,11 +43,11 @@ const attachWorkerLogging = (label, worker) => {
   });
 
   worker.on("failed", (job, err) => {
-    console.error(`[${label}] Job ${job?.id} failed:`, err);
+    console.error(`[${label}] Job ${job?.id} failed`, { errorCode: err.code || err.name || "job_error" });
   });
 
   worker.on("error", (err) => {
-    console.error(`Worker error [${label}]:`, err);
+    console.error(`Worker error [${label}]:`, { errorCode: err.code || err.name || "worker_error" });
   });
 };
 
@@ -142,11 +142,11 @@ const shutdown = async (signal) => {
     await automationQueue?.close();
     await whatsappQueue?.close();
     await aiQueue?.close();
-    await redis.quit();
+    await closeQueues();
     await prisma.$disconnect();
     process.exit(0);
   } catch (error) {
-    console.error("Error during shutdown:", error);
+    console.error("Error during shutdown:", { errorCode: error.code || error.name || "shutdown_error" });
     process.exit(1);
   }
 };
@@ -155,7 +155,7 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
 startWorker().catch(async (error) => {
-  console.error("Worker failed to start:", error);
+  console.error("Worker failed to start:", { errorCode: error.code || error.name || "startup_error" });
   await prisma.$disconnect();
   process.exit(1);
 });

@@ -37,7 +37,9 @@ const authMiddleware = async (req, res, next) => {
     req.user = user;
     next();
   } catch (error) {
-    console.error("Auth middleware error:", error);
+    console.error("Auth middleware rejected a request:", {
+      code: error.code || error.name || "auth_error",
+    });
     return res.status(401).json({ error: "Unauthorized" });
   }
 };

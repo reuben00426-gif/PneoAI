@@ -3,6 +3,7 @@
  * Unified interface for adding jobs to BullMQ queues.
  */
 const { Queue } = require("bullmq");
+const crypto = require("crypto");
 const {
   redis,
   queueConfig,
@@ -27,12 +28,13 @@ const attachQueueLogging = (queueName, queue) => {
   const _recentErrors = new Map();
 
   queue.on("error", (err) => {
-    const key = `${queueName}:${err?.message || String(err)}`;
+    const errorCode = err?.code || err?.name || "queue_error";
+    const key = `${queueName}:${errorCode}`;
     const now = Date.now();
     const last = _recentErrors.get(key) || 0;
     if (now - last > 5000) {
       _recentErrors.set(key, now);
-      console.error(`Queue error [${queueName}]:`, err);
+      console.error(`Queue error [${queueName}]:`, { errorCode });
     }
   });
 };
@@ -52,19 +54,17 @@ redis.on("ready", async () => {
       console.log("Queues restored after Redis reconnect");
     }
   } catch (err) {
-    console.error(
-      "Failed to reinitialize queues after Redis ready:",
-      err.message || err,
-    );
+    console.error("Failed to reinitialize queues after Redis ready:", {
+      errorCode: err.code || err.name || "queue_error",
+    });
   }
 });
 
 redis.on("error", (err) => {
   queueReady = false;
-  console.error(
-    "Redis reported error (marking queues not ready):",
-    err && err.message ? err.message : err,
-  );
+  console.error("Redis reported error (marking queues not ready):", {
+    errorCode: err?.code || err?.name || "redis_error",
+  });
 });
 
 redis.on("close", () => {
@@ -75,6 +75,16 @@ redis.on("close", () => {
 const ensureQueuesReady = async () => {
   if (queueReady && allQueuesInitialized()) return;
   await initializeQueues();
+};
+
+const closeQueues = async () => {
+  queueReady = false;
+  const liveQueues = Object.values(queues).filter(Boolean);
+  await Promise.allSettled(liveQueues.map((queue) => queue.close()));
+  queues.automation = null;
+  queues.whatsapp = null;
+  queues.ai = null;
+  if (redis.status !== "end") await redis.quit().catch(() => {});
 };
 
 /**
@@ -123,7 +133,7 @@ const initializeQueues = async () => {
       return true;
     } catch (error) {
       queueReady = false;
-      console.error("Queue system failed to start:", error);
+      console.error("Queue system failed to start:", { errorCode: error.code || error.name || "queue_error" });
       throw error;
     } finally {
       queueInitPromise = null;
@@ -147,18 +157,45 @@ const addAutomationExecutionJob = async (
     assertQueueReady(queues.automation);
 
     const { source = "manual", payload = {} } = options;
+    const providerEventId = source === "whatsapp"
+      ? payload?.whatsapp?.messageId || null
+      : source === "webhook" ? options.webhookEventId || null : null;
+    const webhookEventId = providerEventId
+      ? crypto.createHash("sha256").update(String(providerEventId)).digest("hex")
+      : null;
 
-    const executionJob = await prisma.executionJob.create({
-      data: {
-        automationId,
-        userId,
-        status: "queued",
-        source,
-        payload: JSON.stringify(payload),
-        maxRetries: 3,
-      },
-    });
+    let executionJob;
+    try {
+      executionJob = await prisma.executionJob.create({
+        data: {
+          automationId,
+          userId,
+          status: "queued",
+          source,
+          payload: JSON.stringify(payload),
+          webhookEventId,
+          maxRetries: 3,
+        },
+      });
+    } catch (error) {
+      if (webhookEventId && error.code === "P2002") {
+        const existing = await prisma.executionJob.findFirst({ where: { automationId, webhookEventId } });
+        if (existing) {
+          const deterministicJobId = `${automationId}-${existing.id}`;
+          const job = await queues.automation.getJob(deterministicJobId);
+          if (!job && existing.status === "queued") {
+            const repaired = await queues.automation.add(`automation-${automationId}`, {
+              automationId, userId, executionJobId: existing.id, source, payload,
+            }, { ...queueConfig.defaultJobOptions, jobId: deterministicJobId });
+            return { ...existing, bullJobId: repaired.id, queued: true, duplicate: false, recovered: true };
+          }
+          return { ...existing, queued: false, duplicate: true };
+        }
+      }
+      throw error;
+    }
 
+    try {
     const job = await queues.automation.add(
       `automation-${automationId}`,
       {
@@ -181,8 +218,12 @@ const addAutomationExecutionJob = async (
     });
 
     return { ...executionJob, bullJobId: job.id };
+    } catch (error) {
+      await prisma.executionJob.deleteMany({ where: { id: executionJob.id, status: "queued" } }).catch(() => {});
+      throw error;
+    }
   } catch (error) {
-    console.error("Error adding automation job:", error);
+    console.error("Error adding automation job:", { code: error.code || error.name || "queue_error" });
     throw error;
   }
 };
@@ -209,13 +250,16 @@ const addWhatsAppMessageJob = async (
         automationId: options.automationId || null,
         executionJobId: options.executionJobId || null,
       },
-      queueConfig.defaultJobOptions,
+      {
+        ...queueConfig.defaultJobOptions,
+        ...(options.executionJobId ? { jobId: `whatsapp-execution-${options.executionJobId}`, removeOnComplete: { age: 30 * 24 * 60 * 60 } } : {}),
+      },
     );
 
-    console.log("WhatsApp message queued:", { jobId: job.id, to });
+    console.log("WhatsApp message queued:", { jobId: job.id });
     return { success: true, jobId: job.id, queued: true };
   } catch (error) {
-    console.error("Error adding WhatsApp job:", error);
+    console.error("Error adding WhatsApp job:", { code: error.code || error.name || "queue_error" });
     throw error;
   }
 };
@@ -260,7 +304,7 @@ const addAIProcessingJob = async (userId, prompt, context = {}) => {
     console.log("AI job queued:", { jobId: job.id, aiJobId: aiJob.id, userId });
     return { ...aiJob, bullJobId: job.id, queued: true };
   } catch (error) {
-    console.error("Error adding AI job:", error);
+    console.error("Error adding AI job:", { code: error.code || error.name || "queue_error" });
     throw error;
   }
 };
@@ -284,7 +328,7 @@ const getJobStatus = async (jobId) => {
       data: job.data,
     };
   } catch (error) {
-    console.error("Error getting job status:", error);
+    console.error("Error getting job status:", { code: error.code || error.name || "queue_error" });
     throw error;
   }
 };
@@ -300,7 +344,7 @@ const getPendingJobsForAutomation = async (automationId) => {
     const jobs = await queues.automation.getJobs(["waiting", "active"], 0, -1);
     return jobs.filter((job) => job.data.automationId === automationId);
   } catch (error) {
-    console.error("Error getting pending jobs:", error);
+    console.error("Error getting pending jobs:", { code: error.code || error.name || "queue_error" });
     throw error;
   }
 };
@@ -321,13 +365,14 @@ const cleanupOldJobs = async () => {
 
     console.log("Old jobs cleaned up");
   } catch (error) {
-    console.error("Error cleaning up old jobs:", error);
+    console.error("Old job cleanup failed:", { errorCode: error.code || error.name || "cleanup_error" });
   }
 };
 
 module.exports = {
   initializeQueues,
   ensureQueuesReady,
+  closeQueues,
   addAutomationExecutionJob,
   addWhatsAppMessageJob,
   addAIProcessingJob,

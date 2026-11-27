@@ -143,11 +143,11 @@ router.post(
         queued: true,
       });
     } catch (error) {
-      console.error("Error queuing automation:", error.message);
+      console.error("Error queuing automation:", { errorCode: error.code || error.name || "queue_error" });
       return res.status(500).json({
         success: false,
         message: "Failed to queue automation execution",
-        error: error.message,
+        error: "Failed to queue automation execution",
       });
     }
   }),

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "nodemon server.js",
     "start": "node server.js",
+    "test": "node --test",
     "worker": "node worker.js",
     "worker:automation": "node workers/automationWorker.js",
     "worker:whatsapp": "node workers/whatsappWorker.js",

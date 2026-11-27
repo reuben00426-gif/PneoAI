@@ -1,16 +1,5 @@
 const prisma = require("../prismaClient");
 
-/**
- * Safely stringify payloads for logs
- */
-const safeJson = (value) => {
-  try {
-    return JSON.stringify(value ?? {});
-  } catch (error) {
-    return "[unserializable payload]";
-  }
-};
-
 const normalizePayload = (action) => {
   const value =
     action?.payload ??
@@ -64,8 +53,7 @@ const parseAction = (action) => {
       return parseAction(JSON.parse(raw));
     } catch (error) {
       console.warn("parseAction JSON parse failed; using plain string", {
-        action: raw,
-        error: error.message,
+        errorCode: error.name || "parse_error",
       });
     }
   }
@@ -109,19 +97,13 @@ const getReplyTextFromAction = (action) => {
   const allowed = ["message", "reply"];
 
   if (!allowed.includes(type)) {
-    console.log("getReplyTextFromAction skipped non-reply action", {
-      type,
-      payloadPresent: Boolean(payload),
-    });
+    console.log("getReplyTextFromAction skipped non-reply action", { type });
     return null;
   }
 
   // IMPORTANT: no fake fallback text
   if (!payload || payload.trim().length === 0) {
-    console.log("getReplyTextFromAction found empty reply payload", {
-      type,
-      parsed,
-    });
+    console.log("getReplyTextFromAction found empty reply payload", { type });
     return null;
   }
 
@@ -156,21 +138,19 @@ const executeAutomation = async (automation, options = {}) => {
 
     switch (type) {
       case "log":
-        console.log(`Automation[${automation.id}] log:`, finalPayload);
+        console.log(`Automation[${automation.id}] wrote a configured log action`);
         message = `Logged: ${finalPayload}`;
         break;
 
       case "message":
-        message =
-          source === "whatsapp"
-            ? finalPayload
-            : `Simulated message: ${finalPayload}`;
-        replyText = finalPayload;
-        break;
-
       case "reply":
-        message = finalPayload;
-        replyText = finalPayload;
+        if (source === "whatsapp") {
+          message = finalPayload;
+          replyText = finalPayload;
+        } else {
+          status = "failed";
+          message = "Message delivery is not configured for this trigger.";
+        }
         break;
 
       case "save_log":
@@ -182,17 +162,14 @@ const executeAutomation = async (automation, options = {}) => {
         message = `Unsupported action type: ${type}`;
     }
   } catch (error) {
-    console.error("Automation error:", error);
+    console.error("Automation execution error:", { errorCode: error.code || error.name || "execution_error" });
     status = "failed";
     message = "Automation run failed";
   }
 
   // attach context safely
-  if (source === "webhook") {
-    message += `. Webhook payload: ${safeJson(payload)}`;
-  } else if (source === "whatsapp") {
-    message += `. WhatsApp payload: ${safeJson(payload)}`;
-  }
+  if (source === "webhook") message += ". Triggered by webhook.";
+  else if (source === "whatsapp") message += ". Triggered by WhatsApp inbound message.";
 
   const log = await prisma.log.create({
     data: {

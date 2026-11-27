@@ -1,10 +1,7 @@
 const { Worker } = require("bullmq");
 const { redis, waitForRedisReady } = require("../queue/config");
-const { initializeQueues } = require("../queue/service");
+const { initializeQueues, closeQueues } = require("../queue/service");
 const prisma = require("../prismaClient");
-
-const dotenv = require("dotenv");
-dotenv.config();
 
 const attachWorkerLogging = (label, worker) => {
   worker.on("active", (job) => {
@@ -17,7 +14,7 @@ const attachWorkerLogging = (label, worker) => {
   worker.on("completed", (job, result) => {
     console.log(`[${label}] job completed`, {
       jobId: job.id,
-      result,
+      success: result?.success !== false,
     });
   });
 
@@ -25,12 +22,14 @@ const attachWorkerLogging = (label, worker) => {
     console.error(`[${label}] job failed`, {
       jobId: job?.id,
       attemptsMade: job?.attemptsMade,
-      error: error.message,
+      errorCode: error.code || error.name || "worker_error",
     });
   });
 
   worker.on("error", (error) => {
-    console.error(`[${label}] worker error`, error);
+    console.error(`[${label}] worker error`, {
+      errorCode: error.code || error.name || "worker_error",
+    });
   });
 };
 
@@ -44,9 +43,10 @@ const createQueueWorker = async ({
   await waitForRedisReady();
   await initializeQueues();
 
+  const safeConcurrency = Number.isInteger(concurrency) && concurrency > 0 ? Math.min(concurrency, 50) : 1;
   const worker = new Worker(queueName, processor, {
     connection: redis,
-    concurrency,
+    concurrency: safeConcurrency,
     settings: {
       lockDuration,
       lockRenewTime: Math.floor(lockDuration / 2),
@@ -62,7 +62,7 @@ const createQueueWorker = async ({
     console.log(`${signal} received: closing ${label} worker`);
     try {
       await worker.close();
-      await redis.quit();
+      await closeQueues();
       await prisma.$disconnect();
       process.exit(0);
     } catch (error) {
@@ -76,7 +76,7 @@ const createQueueWorker = async ({
 
   console.log(`${label} worker listening`, {
     queueName,
-    concurrency,
+    concurrency: safeConcurrency,
   });
 
   return worker;

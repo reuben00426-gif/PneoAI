@@ -1,4 +1,4 @@
-require("dotenv").config();
+require("../config/loadEnv");
 
 const Redis = require("ioredis");
 
@@ -47,7 +47,7 @@ redis.on("end", () => {
 });
 
 redis.on("error", (err) => {
-  _throttleLog("error", "Redis error:", err?.message || err);
+  _throttleLog("error", "Redis connection error:", err?.code || err?.name || "redis_error");
 });
 
 const waitForRedisReady = async () => {

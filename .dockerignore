@@ -1,0 +1,7 @@
+.git
+**/.next
+frontend/build-output-*/
+node_modules
+**/node_modules
+**/.env*
+npm-debug.log*

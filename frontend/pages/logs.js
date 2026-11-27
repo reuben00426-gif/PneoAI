@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import Layout from "../components/Layout";
-import { readApiResponse } from "../lib/api";
+import { API_BASE_URL, readApiResponse } from "../lib/api";
 
 export default function LogsPage() {
   const [user, setUser] = useState(null);
@@ -22,7 +22,7 @@ export default function LogsPage() {
 
     const fetchData = async () => {
       try {
-        const userResponse = await fetch("http://localhost:5000/auth/me", {
+        const userResponse = await fetch(`${API_BASE_URL}/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
         });
 
@@ -33,7 +33,7 @@ export default function LogsPage() {
         setUser(userData.user);
 
         const automationsResponse = await fetch(
-          "http://localhost:5000/automations",
+          `${API_BASE_URL}/automations`,
           {
             headers: { Authorization: `Bearer ${token}` },
           },
@@ -53,7 +53,7 @@ export default function LogsPage() {
         for (const automation of automationsData) {
           try {
             const logsResponse = await fetch(
-              `http://localhost:5000/automations/${automation.id}/logs`,
+              `${API_BASE_URL}/automations/${automation.id}/logs`,
               {
                 headers: { Authorization: `Bearer ${token}` },
               },

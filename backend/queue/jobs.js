@@ -3,6 +3,8 @@
  * Defines all job processor functions used by isolated workers.
  */
 const prisma = require("../prismaClient");
+const crypto = require("crypto");
+const { UnrecoverableError } = require("bullmq");
 const {
   executeAutomation,
   getReplyTextFromAction,
@@ -10,9 +12,12 @@ const {
 const { sendWhatsAppMessage } = require("../services/whatsapp");
 const { generateAutomationFromText } = require("../services/aiAutomationGenerator");
 const { addWhatsAppMessageJob } = require("./service");
+const { createBusinessReply } = require("../services/businessAssistant");
 
 const getAttempt = (job) => job.attemptsMade + 1;
 const isFinalAttempt = (job) => getAttempt(job) >= (job.opts.attempts || 1);
+const getSafeErrorCode = (error) => error?.code ||
+  (error?.statusCode ? `provider_status_${error.statusCode}` : error?.name) || "job_error";
 
 const logJobEvent = (queueName, event, details = {}) => {
   console.log(
@@ -25,18 +30,18 @@ const logJobEvent = (queueName, event, details = {}) => {
   );
 };
 
-const updateExecutionJob = async (id, data) => {
+const updateExecutionJob = async (id, data, db = prisma) => {
   if (!id) return null;
 
   try {
-    return await prisma.executionJob.update({
+    return await db.executionJob.update({
       where: { id },
       data,
     });
   } catch (error) {
     console.error("ExecutionJob update failed:", {
       id,
-      error: error.message,
+      errorCode: getSafeErrorCode(error),
     });
     return null;
   }
@@ -45,7 +50,11 @@ const updateExecutionJob = async (id, data) => {
 /**
  * AUTOMATION EXECUTION JOB
  */
-const processAutomationExecution = async (job) => {
+const processAutomationExecution = async (job, dependencies = {}) => {
+  const db = dependencies.prisma || prisma;
+  const runAutomation = dependencies.executeAutomation || executeAutomation;
+  const queueWhatsAppMessage = dependencies.addWhatsAppMessageJob || addWhatsAppMessageJob;
+  const createReply = dependencies.createBusinessReply || createBusinessReply;
   const { automationId, userId, source = "queue", payload = {} } = job.data;
   const executionJobId = job.data.executionJobId;
   const startedAtMs = Date.now();
@@ -58,7 +67,7 @@ const processAutomationExecution = async (job) => {
   });
 
   try {
-    const automation = await prisma.automation.findFirst({
+    const automation = await db.automation.findFirst({
       where: { id: automationId, userId },
     });
 
@@ -71,9 +80,9 @@ const processAutomationExecution = async (job) => {
       startedAt: new Date(),
       bullJobId: job.id.toString(),
       retryCount: job.attemptsMade,
-    });
+    }, db);
 
-    const result = await executeAutomation(automation, {
+    const result = await runAutomation(automation, {
       source,
       payload,
     });
@@ -83,7 +92,7 @@ const processAutomationExecution = async (job) => {
 
     if (source === "whatsapp") {
       const whatsappMessage = payload.whatsapp || payload;
-      const reply = result.replyText || getReplyTextFromAction(automation.action);
+      let reply = result.replyText || getReplyTextFromAction(automation.action);
 
       if (!result.success) {
         throw new Error(result.message || "WhatsApp automation failed");
@@ -97,7 +106,33 @@ const processAutomationExecution = async (job) => {
         throw new Error("WhatsApp reply text is empty");
       }
 
-      const whatsappJob = await addWhatsAppMessageJob(
+      const assistantReply = await createReply({
+        prisma: db,
+        userId,
+        question: String(whatsappMessage.text || "").slice(0, 2000),
+        staticReply: reply,
+      });
+      reply = assistantReply.reply;
+      if (assistantReply.mode !== "static") {
+        logJobEvent("whatsapp", "business_assistant_decision", {
+          jobId: job.id,
+          automationId: automation.id,
+          mode: assistantReply.mode,
+          sourceCount: assistantReply.sources?.length || 0,
+          errorCode: assistantReply.errorCode,
+        });
+      }
+      if (assistantReply.escalate) {
+        const eventId = String(whatsappMessage.messageId || executionJobId || job.id);
+        const sourceEventId = crypto.createHash("sha256").update(eventId).digest("hex");
+        await db.followUp.upsert({
+          where: { userId_sourceEventId: { userId, sourceEventId } },
+          create: { userId, sourceEventId, title: "Review escalated WhatsApp inquiry", dueAt: new Date(), status: "pending" },
+          update: {},
+        });
+      }
+
+      const whatsappJob = await queueWhatsAppMessage(
         whatsappMessage.sender,
         reply,
         whatsappMessage.phoneNumberId,
@@ -110,16 +145,21 @@ const processAutomationExecution = async (job) => {
       whatsappJobId = whatsappJob.jobId;
     }
 
+    const deliveryPending = source === "whatsapp" && Boolean(whatsappJobId);
     await updateExecutionJob(executionJobId, {
-      status: result.success ? "completed" : "failed",
+      status: deliveryPending ? "queued" : result.success ? "completed" : "failed",
       result: JSON.stringify({ ...result, whatsappJobId }),
-      completedAt: new Date(),
-    });
+      completedAt: deliveryPending ? null : new Date(),
+    }, db);
 
     if (result.log?.id) {
-      await prisma.log.update({
+      await db.log.update({
         where: { id: result.log.id },
         data: {
+          status: deliveryPending ? "queued" : result.success ? "success" : "failed",
+          message: deliveryPending
+            ? "WhatsApp delivery queued; awaiting provider confirmation."
+            : result.message,
           executionTime,
           jobId: executionJob?.id || executionJobId,
           retryCount: job.attemptsMade,
@@ -151,25 +191,25 @@ const processAutomationExecution = async (job) => {
       executionJobId,
       attempt: getAttempt(job),
       finalAttempt,
-      error: error.message,
+      errorCode: getSafeErrorCode(error),
       executionTime: (Date.now() - startedAtMs) / 1000,
     });
 
     await updateExecutionJob(executionJobId, {
       status: finalAttempt ? "failed" : "retrying",
-      error: error.message,
+      error: getSafeErrorCode(error),
       retryCount: getAttempt(job),
       completedAt: finalAttempt ? new Date() : null,
-    });
+    }, db);
 
-    await prisma.log.create({
+    await db.log.create({
       data: {
         automationId,
-        status: "failed",
-        message: `Automation execution failed: ${error.message}`,
+        status: finalAttempt ? "failed" : "retrying",
+        message: finalAttempt ? "Automation execution failed" : "Automation execution retrying",
         jobId: executionJobId,
         retryCount: getAttempt(job),
-        errorMessage: error.message,
+        errorMessage: getSafeErrorCode(error),
       },
     });
 
@@ -180,72 +220,178 @@ const processAutomationExecution = async (job) => {
 /**
  * WHATSAPP MESSAGE JOB
  */
-const processWhatsAppMessage = async (job) => {
+const processWhatsAppMessage = async (job, dependencies = {}) => {
   const { to, message, phoneNumberId, automationId, executionJobId } = job.data;
+  const db = dependencies.prisma || prisma;
+  const sendMessage = dependencies.sendWhatsAppMessage || sendWhatsAppMessage;
   const startedAtMs = Date.now();
 
   logJobEvent("whatsapp", "job_started", {
     jobId: job.id,
-    to,
     automationId,
     executionJobId,
     attempt: getAttempt(job),
   });
 
   try {
-    const result = await sendWhatsAppMessage(to, message, phoneNumberId);
-    const executionTime = (Date.now() - startedAtMs) / 1000;
+    if (!executionJobId) {
+      throw new UnrecoverableError("WhatsApp delivery requires a durable execution record");
+    }
+
+    const priorExecution = await db.executionJob.findUnique({
+      where: { id: executionJobId },
+      select: { id: true, status: true, result: true },
+    });
+    if (!priorExecution) {
+      throw new UnrecoverableError("WhatsApp delivery execution record was not found");
+    }
+
+    // A worker may have died after provider acceptance but before it persisted
+    // the response. Never resend a job whose durable state says a send began.
+    if (priorExecution.status === "sending") {
+      throw new UnrecoverableError("Previous WhatsApp send has an unknown outcome; refusing automatic redelivery");
+    }
+
+    if (priorExecution.status === "completed") {
+      const priorResult = JSON.parse(priorExecution.result || "{}");
+      if (!priorResult.whatsappMessageId) {
+        throw new UnrecoverableError("Completed WhatsApp execution has no provider message identifier");
+      }
+      if (automationId) {
+        await db.log.updateMany({
+          where: { automationId, jobId: executionJobId, status: { in: ["queued", "retrying", "sending"] } },
+          data: { status: "success", message: "WhatsApp message delivered", errorMessage: null },
+        });
+      }
+      return { success: true, messageId: priorResult.whatsappMessageId, duplicate: true };
+    }
+
+    if (!["queued", "retrying"].includes(priorExecution.status)) {
+      throw new UnrecoverableError("WhatsApp execution is not eligible for delivery");
+    }
+
+    const claim = await db.executionJob.updateMany({
+      where: { id: executionJobId, status: { in: ["queued", "retrying"] } },
+      data: {
+        status: "sending",
+        startedAt: new Date(),
+        retryCount: job.attemptsMade,
+        completedAt: null,
+      },
+    });
+    if (claim.count !== 1) {
+      throw new UnrecoverableError("WhatsApp execution was claimed by another delivery attempt");
+    }
 
     if (automationId) {
-      await prisma.log.create({
-        data: {
-          automationId,
-          status: "success",
-          message: `WhatsApp message sent to ${to}`,
-          jobId: executionJobId || null,
-          retryCount: job.attemptsMade,
-          executionTime,
-        },
+      await db.log.updateMany({
+        where: { automationId, jobId: executionJobId, status: { in: ["queued", "retrying"] } },
+        data: { status: "sending", message: "WhatsApp delivery request started" },
       });
     }
 
+    const result = await sendMessage(to, message, phoneNumberId);
+    const executionTime = (Date.now() - startedAtMs) / 1000;
+    const providerMessageId = result.data?.messages?.[0]?.id;
+    if (!providerMessageId) {
+      throw new UnrecoverableError("WhatsApp provider response did not confirm a message identifier");
+    }
+
+    await db.$transaction(async (tx) => {
+      await tx.executionJob.update({
+        where: { id: executionJobId },
+        data: {
+          status: "completed",
+          result: JSON.stringify({ whatsappMessageId: providerMessageId }),
+          error: null,
+          completedAt: new Date(),
+        },
+      });
+
+      if (automationId) {
+        const updated = await tx.log.updateMany({
+          where: { automationId, jobId: executionJobId, status: { in: ["queued", "retrying", "sending"] } },
+          data: { status: "success", message: "WhatsApp message delivered", retryCount: job.attemptsMade, executionTime, errorMessage: null },
+        });
+        if (!updated.count) {
+          await tx.log.create({ data: {
+            automationId,
+            status: "success",
+            message: "WhatsApp message delivered",
+            jobId: executionJobId,
+            retryCount: job.attemptsMade,
+            executionTime,
+          } });
+        }
+      }
+    });
+
     logJobEvent("whatsapp", "job_completed", {
       jobId: job.id,
-      to,
       automationId,
       executionTime,
     });
 
     return {
       success: true,
-      messageId: result.data?.messages?.[0]?.id,
+      messageId: providerMessageId,
     };
   } catch (error) {
-    const finalAttempt = isFinalAttempt(job);
+    const ambiguous = error.deliveryOutcome === "unknown" || !error.deliveryOutcome;
+    const retryAllowed = error.retryable === true;
+    const finalAttempt = !retryAllowed || isFinalAttempt(job);
+    const errorCode = ambiguous ? "delivery_outcome_unknown" : getSafeErrorCode(error);
+    const deliveryStatus = finalAttempt ? "failed" : "retrying";
+    const deliveryMessage = ambiguous
+      ? "WhatsApp delivery outcome unknown; automatic retry stopped to avoid a duplicate message"
+      : finalAttempt
+        ? "WhatsApp provider rejected the message; retry limit reached"
+        : "WhatsApp provider rejected the message; retrying";
+
+    await updateExecutionJob(executionJobId, {
+      status: deliveryStatus,
+      error: errorCode,
+      retryCount: getAttempt(job),
+      completedAt: finalAttempt ? new Date() : null,
+    }, db);
 
     logJobEvent("whatsapp", "job_failed", {
       jobId: job.id,
-      to,
       automationId,
       attempt: getAttempt(job),
       finalAttempt,
-      error: error.message,
+      errorCode,
+      deliveryOutcome: ambiguous ? "unknown" : "rejected",
       executionTime: (Date.now() - startedAtMs) / 1000,
     });
 
     if (automationId) {
-      await prisma.log.create({
-        data: {
+      const updated = executionJobId
+        ? await db.log.updateMany({
+            where: { automationId, jobId: executionJobId, status: { in: ["queued", "retrying"] } },
+            data: {
+              status: deliveryStatus,
+              message: deliveryMessage,
+              retryCount: getAttempt(job),
+              errorMessage: errorCode,
+            },
+          })
+        : { count: 0 };
+      if (!updated.count) {
+        await db.log.create({ data: {
           automationId,
-          status: "failed",
-          message: `WhatsApp send failed: ${error.message}`,
+          status: deliveryStatus,
+          message: deliveryMessage,
           jobId: executionJobId || null,
           retryCount: getAttempt(job),
-          errorMessage: error.message,
-        },
-      });
+          errorMessage: errorCode,
+        } });
+      }
     }
 
+    if (!retryAllowed && !isFinalAttempt(job)) {
+      throw new UnrecoverableError(deliveryMessage);
+    }
     throw error;
   }
 };
@@ -311,7 +457,7 @@ const processAIProcessing = async (job) => {
       userId,
       attempt: getAttempt(job),
       finalAttempt,
-      error: error.message,
+      errorCode: getSafeErrorCode(error),
       executionTime: (Date.now() - startedAtMs) / 1000,
     });
 
@@ -320,7 +466,7 @@ const processAIProcessing = async (job) => {
         where: { id: aiJobId },
         data: {
           status: finalAttempt ? "failed" : "retrying",
-          error: error.message,
+          error: getSafeErrorCode(error),
           retryCount: getAttempt(job),
           completedAt: finalAttempt ? new Date() : null,
         },

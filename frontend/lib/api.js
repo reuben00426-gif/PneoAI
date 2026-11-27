@@ -36,12 +36,14 @@ export async function readApiResponse(response, fallbackMessage) {
     409: data.error || "This already exists.",
   };
 
-  throw new Error(
+  const error = new Error(
     statusMessages[response.status] ||
       (response.status >= 500
         ? "The server could not complete that request. Please try again."
         : fallbackMessage),
   );
+  error.status = response.status;
+  throw error;
 }
 
 export async function apiFetch(path, options = {}) {

@@ -66,7 +66,9 @@ export default function AiAutomationPage() {
       );
       setPreview(data.preview);
 
-setMessage("Automation generated successfully.");
+      setMessage(data.mode === "mock"
+        ? "Built-in template preview created. Configure the AI provider to generate an AI draft."
+        : "AI draft generated. Review it before saving.");
     } catch (err) {
       setError(err.message || "Failed to generate automation.");
     } finally {
@@ -228,6 +230,12 @@ setMessage("Automation generated successfully.");
                 <strong style={{ color: "#2c3e50" }}>Trigger</strong>
                 <p style={{ margin: "0.25rem 0 0", color: "#7f8c8d" }}>
                   {preview.trigger}
+                </p>
+              </div>
+              <div>
+                <strong style={{ color: "#2c3e50" }}>Trigger type</strong>
+                <p style={{ margin: "0.25rem 0 0", color: "#7f8c8d" }}>
+                  {preview.triggerType || "manual"}
                 </p>
               </div>
               <div>

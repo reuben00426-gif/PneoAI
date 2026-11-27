@@ -1,3 +1,5 @@
+> **Superseded for the current PneoFlow release:** This historical deployment guidance may contain outdated commands, URLs or integrations. Use `PNEOFLOW_RAILWAY_NETLIFY_RELEASE.md` for current supported setup.
+
 # Redis Setup Guide for Production
 
 ## Requirements

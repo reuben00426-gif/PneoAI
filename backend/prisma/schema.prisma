@@ -8,16 +8,24 @@ datasource db {
 }
 
 model User {
-  id                 String         @id @default(uuid())
-  email              String         @unique
+  id                 String           @id @default(uuid())
+  email              String           @unique
   password           String
-  plan               String         @default("free")
-  subscriptionStatus String         @default("inactive")
+  plan               String           @default("free")
+  subscriptionStatus String           @default("inactive")
   expiresAt          DateTime?
-  createdAt          DateTime       @default(now())
+  createdAt          DateTime         @default(now())
+  aiJobs             AiJob[]
   automations        Automation[]
   executionJobs      ExecutionJob[]
-  aiJobs             AiJob[]
+  payments           Payment[]
+  aiUsageEvents      AiUsageEvent[]
+  businessProfile    BusinessProfile?
+  knowledgeItems     KnowledgeItem[]
+  customers          Customer[]
+  leads              Lead[]
+  followUps          FollowUp[]
+  orders             BusinessOrder[]
 }
 
 model Automation {
@@ -57,24 +65,26 @@ model Log {
 }
 
 model ExecutionJob {
-  id           String     @id @default(uuid())
-  bullJobId    String?
-  automationId String
-  userId       String
-  status       String     @default("queued")
-  retryCount   Int        @default(0)
-  maxRetries   Int        @default(3)
-  payload      String?
-  result       String?
-  error        String?
-  source       String     @default("manual")
-  startedAt    DateTime?
-  completedAt  DateTime?
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  automation   Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
-  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id             String     @id @default(uuid())
+  bullJobId      String?
+  automationId   String
+  userId         String
+  status         String     @default("queued")
+  retryCount     Int        @default(0)
+  maxRetries     Int        @default(3)
+  payload        String?
+  result         String?
+  error          String?
+  source         String     @default("manual")
+  webhookEventId String?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  automation     Automation @relation(fields: [automationId], references: [id], onDelete: Cascade)
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([automationId, webhookEventId])
   @@index([automationId])
   @@index([userId])
   @@index([status])
@@ -102,4 +112,139 @@ model AiJob {
   @@index([status])
   @@index([createdAt])
   @@index([bullJobId])
+}
+
+model Payment {
+  id        String   @id @default(uuid())
+  provider  String
+  reference String
+  userId    String
+  plan      String
+  amount    Int
+  currency  String?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, reference])
+  @@index([userId, createdAt])
+}
+
+model AiUsageEvent {
+  id        String   @id @default(uuid())
+  userId    String
+  kind      String
+  provider  String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind, createdAt])
+}
+
+model SupportArticle {
+  id          String    @id @default(uuid())
+  title       String
+  topic       String
+  pageKey     String?
+  explanation String
+  steps       String
+  examples    String?
+  troubleshooting String?
+  relatedTopics String[] @default([])
+  published   Boolean   @default(false)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([published, archivedAt, pageKey])
+  @@index([topic])
+}
+
+model BusinessProfile {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  data      Json
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model KnowledgeItem {
+  id        String   @id @default(uuid())
+  userId    String
+  title     String
+  content   String
+  source    String   @default("typed")
+  status    String   @default("pending")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+model Customer {
+  id        String          @id @default(uuid())
+  userId    String
+  name      String
+  phone     String?
+  email     String?
+  notes     String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leads     Lead[]
+  followUps FollowUp[]
+  orders    BusinessOrder[]
+
+  @@unique([userId, phone])
+  @@index([userId, createdAt])
+}
+
+model Lead {
+  id         String    @id @default(uuid())
+  userId     String
+  customerId String?
+  title      String
+  stage      String    @default("new")
+  notes      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([userId, stage])
+}
+
+model FollowUp {
+  id         String    @id @default(uuid())
+  userId     String
+  customerId String?
+  title      String
+  dueAt      DateTime?
+  status     String    @default("pending")
+  sourceEventId String?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer   Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, dueAt])
+  @@unique([userId, sourceEventId])
+}
+
+model BusinessOrder {
+  id                String    @id @default(uuid())
+  userId            String
+  customerId        String?
+  summary           String
+  amount            Int
+  currency          String    @default("NGN")
+  status            String    @default("recorded")
+  paymentStatus     String    @default("unpaid")
+  fulfillmentStatus String    @default("pending")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  user              User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer          Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([userId, paymentStatus])
 }

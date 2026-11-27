@@ -3,10 +3,14 @@ import { useRouter } from "next/router";
 import Layout from "../components/Layout";
 import { useProtectedAuth } from "../lib/useAuth";
 import { apiRequest } from "../lib/api";
+import {
+  getEffectivePlan,
+  getSubscriptionStatusLabel,
+} from "../lib/subscriptionDisplay";
 
 export default function DashboardPage() {
   const [automations, setAutomations] = useState([]);
-  const [stats, setStats] = useState({ total: 0, totalRuns: 0 });
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const router = useRouter();
   const { user, token, checkingAuth, logoutAndRedirect } = useProtectedAuth();
@@ -31,13 +35,12 @@ export default function DashboardPage() {
           "Failed to fetch automations.",
         );
         setAutomations(automationsData);
-        setStats({
-          total: automationsData.length,
-          totalRuns: automationsData.length * 2,
-        });
       } catch (err) {
-        console.error(err);
-        logoutAndRedirect();
+        if (err.message === "Please log in again.") {
+          logoutAndRedirect();
+          return;
+        }
+        setLoadError(err.message || "Unable to load workspace data. Try again.");
       } finally {
         setLoading(false);
         fetchInProgressRef.current = false;
@@ -61,8 +64,11 @@ export default function DashboardPage() {
     <Layout user={user} onLogout={handleLogout}>
       <div>
         <h1 style={{ marginTop: 0, marginBottom: "2rem", color: "#2c3e50" }}>
-          Welcome back, {user?.email}
+          Welcome back
         </h1>
+        <p style={{ marginTop: -18, marginBottom: 25, color: "#607086" }}>Your PneoFlow workspace overview and recent automation setup.</p>
+
+        {loadError && <p role="alert">{loadError}</p>}
 
         {/* Stats Cards */}
         <div
@@ -90,27 +96,7 @@ export default function DashboardPage() {
             >
               Total Automations
             </p>
-            <h2 style={{ margin: 0, color: "#2c3e50" }}>{stats.total}</h2>
-          </div>
-
-          <div
-            style={{
-              backgroundColor: "white",
-              padding: "1.5rem",
-              borderRadius: "8px",
-              boxShadow: "0 2px 4px rgba(0,0,0,0.1)",
-            }}
-          >
-            <p
-              style={{
-                margin: "0 0 0.5rem 0",
-                color: "#7f8c8d",
-                fontSize: "0.9rem",
-              }}
-            >
-              Total Runs (approx)
-            </p>
-            <h2 style={{ margin: 0, color: "#2c3e50" }}>{stats.totalRuns}</h2>
+            <h2 style={{ margin: 0, color: "#2c3e50" }}>{automations.length}</h2>
           </div>
 
           <div
@@ -137,7 +123,7 @@ export default function DashboardPage() {
                 textTransform: "capitalize",
               }}
             >
-              {user?.subscriptionStatus || "inactive"}
+              {getSubscriptionStatusLabel(user)}
             </h2>
             <p
               style={{
@@ -146,7 +132,7 @@ export default function DashboardPage() {
                 textTransform: "capitalize",
               }}
             >
-              Plan: {user?.plan || "free"}
+              Plan: {getEffectivePlan(user) || "No active plan"}
             </p>
           </div>
         </div>
@@ -194,7 +180,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Recent Automations */}
-        {automations.length > 0 && (
+        {automations.length > 0 ? (
           <div
             style={{
               backgroundColor: "white",
@@ -243,7 +229,13 @@ export default function DashboardPage() {
               ))}
             </div>
           </div>
-        )}
+        ) : !loadError ? (
+          <section style={{ backgroundColor: "white", padding: "2rem", borderRadius: "8px", marginTop: "2rem" }}>
+            <h2 style={{ marginTop: 0 }}>Start with your first automation</h2>
+            <p style={{ color: "#607086" }}>Your workspace has no automations yet. Create one using a supported trigger and action to begin.</p>
+            <button type="button" onClick={() => router.push("/automations")}>Create an automation</button>
+          </section>
+        ) : null}
       </div>
     </Layout>
   );

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { useAuth } from "../lib/useAuth";
+import Head from "next/head";
 
 export default function RegisterPage() {
   const [email, setEmail] = useState("");
@@ -9,6 +10,7 @@ export default function RegisterPage() {
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const router = useRouter();
   const { register, isAuthenticated, isInitialized } = useAuth();
   const registerInProgressRef = useRef(false);
@@ -55,57 +57,27 @@ export default function RegisterPage() {
   };
 
   return (
-    <div
-      style={{
-        padding: "2rem",
-        fontFamily: "system-ui, sans-serif",
-        maxWidth: "420px",
-        margin: "0 auto",
-      }}
-    >
-      <h1>Register</h1>
-      <form onSubmit={handleSubmit}>
-        <label style={{ display: "block", marginBottom: "0.5rem" }}>
-          Email
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={loading}
-            required
-            style={{ width: "100%", padding: "0.75rem", marginTop: "0.25rem" }}
-          />
-        </label>
-
-        <label style={{ display: "block", marginBottom: "0.5rem" }}>
-          Password
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={loading}
-            required
-            style={{ width: "100%", padding: "0.75rem", marginTop: "0.25rem" }}
-          />
-        </label>
-
-        <button
-          type="submit"
-          disabled={loading}
-          style={{ marginTop: "1rem", padding: "0.75rem 1rem" }}
-        >
-          {loading ? "Registering..." : "Register"}
-        </button>
-      </form>
-
-      {message && (
-        <p style={{ marginTop: "1rem", color: "green" }}>{message}</p>
-      )}
-      {error && <p style={{ marginTop: "1rem", color: "crimson" }}>{error}</p>}
-
-      <p style={{ marginTop: "1.5rem" }}>
-        Already have an account? <Link href="/login">Login</Link>
-      </p>
-    </div>
+    <main className="pf-auth-page">
+      <Head><title>Create account | PneoFlow</title><meta name="description" content="Create a PneoFlow business automation workspace." /></Head>
+      <section className="pf-auth-story" aria-label="About PneoFlow">
+        <Link href="/" className="pf-brand"><span className="pf-brand-mark" aria-hidden="true">P</span><span>PneoFlow<small>Business automation</small></span></Link>
+        <div><h1>Build a calmer way to work.</h1><p>Create your PneoFlow account to organize customer operations, knowledge and supported automations.</p></div>
+        <small>One workspace for the work your team repeats</small>
+      </section>
+      <section className="pf-auth-panel">
+        <div className="pf-auth-card">
+          <h1>Create your account</h1><p>Start with your email and a secure password.</p>
+          <form onSubmit={handleSubmit}>
+            <label htmlFor="register-email">Email address<input id="register-email" name="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={loading} required /></label>
+            <label htmlFor="register-password">Password<input id="register-password" name="password" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={loading} required /></label>
+            <button type="button" className="pf-password-toggle" aria-pressed={showPassword} onClick={() => setShowPassword((shown) => !shown)}>{showPassword ? "Hide password" : "Show password"}</button>
+            <button type="submit" disabled={loading}>{loading ? "Creating account…" : "Create account"}</button>
+          </form>
+          {message && <p className="pf-auth-notice success" role="status">{message}</p>}
+          {error && <p className="pf-auth-notice error" role="alert">{error}</p>}
+          <p style={{ marginTop: 22 }}>Already have a PneoFlow account? <Link href="/login">Sign in</Link></p>
+        </div>
+      </section>
+    </main>
   );
 }

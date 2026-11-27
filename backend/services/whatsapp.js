@@ -1,5 +1,13 @@
 const crypto = require("crypto");
 
+const createDeliveryError = (message, { statusCode, outcome = "unknown", retryable = false, cause } = {}) => {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.statusCode = statusCode;
+  error.deliveryOutcome = outcome;
+  error.retryable = retryable;
+  return error;
+};
+
 // =========================
 // CONFIG
 // =========================
@@ -16,7 +24,7 @@ const getWhatsAppConfig = () => ({
 // =========================
 const verifySignature = (req) => {
   const { appSecret } = getWhatsAppConfig();
-  if (!appSecret) return true;
+  if (!appSecret) return false;
 
   const signature = req.headers["x-hub-signature-256"];
   if (!signature || !req.rawBody) return false;
@@ -113,12 +121,7 @@ const sendWhatsAppMessage = async (
     },
   };
 
-  console.log("📤 Sending WhatsApp Message:", {
-    url,
-    to,
-    message,
-    phoneNumberId: finalPhoneNumberId,
-  });
+  // Avoid logging recipient phone numbers, message contents or account identifiers.
 
   const response = await fetch(url, {
     method: "POST",
@@ -127,21 +130,28 @@ const sendWhatsAppMessage = async (
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
   });
 
   const data = await response.json().catch(() => ({}));
 
-  console.log("📥 WhatsApp API Response:", {
-    ok: response.ok,
-    status: response.status,
-    data,
-  });
+  // Provider responses may contain customer identifiers; do not log them.
 
   if (!response.ok) {
-    const error = new Error(data?.error?.message || "WhatsApp message failed");
-    error.statusCode = response.status;
-    error.metaResponse = data;
-    throw error;
+    // A provider rejection is safe to retry only when the response clearly
+    // says it did not accept the request. A timeout or server error is
+    // ambiguous: Meta may have accepted the message before the response was lost.
+    const retryableRejection = response.status === 429;
+    const definiteRejection = response.status >= 400 && response.status < 500 && response.status !== 408;
+    throw createDeliveryError("WhatsApp message delivery was not confirmed", {
+      statusCode: response.status,
+      outcome: definiteRejection ? "rejected" : "unknown",
+      retryable: retryableRejection,
+    });
+  }
+
+  if (!data?.messages?.[0]?.id) {
+    throw createDeliveryError("WhatsApp provider response did not confirm a message identifier");
   }
 
   return {
@@ -153,6 +163,7 @@ const sendWhatsAppMessage = async (
 module.exports = {
   extractIncomingMessages,
   getWhatsAppConfig,
+  createDeliveryError,
   sendWhatsAppMessage,
   verifySignature,
 };

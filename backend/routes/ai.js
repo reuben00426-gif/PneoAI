@@ -2,23 +2,31 @@ const express = require("express");
 const router = express.Router();
 
 const prisma = require("../prismaClient");
-const { createAutomationFromPrompt } = require("../services/ai/aiProvider");
+const {
+  generateAutomationDraft,
+  validateAutomationDraft,
+} = require("../services/aiAutomationGenerator");
 const auth = require("../middleware/auth");
+const { aiLimiter } = require("../middleware/rateLimiter");
+const {
+  enforceAutomationCreationLimit,
+  requireActivePaidSubscription,
+} = require("../middleware/subscription");
 
 // =============================
 // Generate Automation
 // =============================
-router.post("/generate-automation", auth, async (req, res) => {
+router.post("/generate-automation", auth, requireActivePaidSubscription("AI Automation Builder"), aiLimiter, async (req, res) => {
   try {
-    const { text } = req.body;
+    const text = req.body?.text;
 
-    if (!text || !text.trim()) {
+    if (typeof text !== "string" || !text.trim()) {
       return res.status(400).json({
         error: "Automation description is required.",
       });
     }
 
-    const automation = await createAutomationFromPrompt(text);
+    const { automation, mode } = await generateAutomationDraft(text);
 
     if (
       !automation ||
@@ -33,13 +41,15 @@ router.post("/generate-automation", auth, async (req, res) => {
 
     return res.json({
       success: true,
+      mode,
       preview: automation,
     });
   } catch (err) {
-    console.error(err);
+    console.error("AI generation failed:", { code: err.code || err.name || "provider_error" });
 
-    return res.status(500).json({
-      error: err.message,
+    const statusCode = err.statusCode === 400 ? 400 : 502;
+    return res.status(statusCode).json({
+      error: "AI generation failed. Please try again later.",
     });
   }
 });
@@ -47,43 +57,33 @@ router.post("/generate-automation", auth, async (req, res) => {
 // =============================
 // Save Automation
 // =============================
-router.post("/save-automation", auth, async (req, res) => {
+const validateAiAutomation = (req, res, next) => {
   try {
-    const { automation } = req.body;
+    req.validatedBody = validateAutomationDraft(req.body?.automation);
+    return next();
+  } catch (_) {
+    return res.status(400).json({ error: "Automation is invalid. Review the preview and try again." });
+  }
+};
 
-    if (!automation) {
-      return res.status(400).json({
-        error: "Automation data is missing.",
-      });
-    }
-
-    const { name, trigger, action } = automation;
-
-    if (!name || !trigger || !action) {
-      return res.status(400).json({
-        error: "Automation is incomplete.",
-      });
-    }
-
+router.post("/save-automation", auth, requireActivePaidSubscription("AI Automation Builder"), validateAiAutomation, enforceAutomationCreationLimit, async (req, res) => {
+  try {
     const savedAutomation = await prisma.automation.create({
-  data: {
-    userId: req.user.id,
-    name,
-    trigger,
-    triggerType: "whatsapp_message",
-    action,
-  },
-});
+      data: {
+        ...req.validatedBody,
+        userId: req.user.id,
+      },
+    });
 
     return res.json({
       success: true,
       automation: savedAutomation,
     });
   } catch (err) {
-    console.error(err);
+    console.error("AI automation save failed:", { code: err.code || err.name || "request_error" });
 
     return res.status(500).json({
-      error: err.message,
+      error: "Could not save the automation. Please try again.",
     });
   }
 });

@@ -128,7 +128,9 @@ export function AuthProvider({ children }) {
         await refreshUser(token);
       } catch (error) {
         if (!cancelled) {
-          logout();
+          // Clear only a token the API has explicitly rejected. Network and
+          // server errors must not sign out a user with a valid session.
+          if (error.status === 401) logout();
         }
       } finally {
         if (!cancelled) {

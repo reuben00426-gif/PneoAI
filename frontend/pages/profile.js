@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import Layout from "../components/Layout";
 import { readApiResponse } from "../lib/api";
+import {
+  getEffectivePlan,
+  getSubscriptionStatusLabel,
+} from "../lib/subscriptionDisplay";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
@@ -61,11 +65,27 @@ export default function ProfilePage() {
             </div>
             <div>
               <strong style={{ color: "#2c3e50" }}>Current Plan</strong>
-              <p style={{ margin: "0.25rem 0 0", color: "#7f8c8d", textTransform: "capitalize" }}>{user?.plan || "free"}</p>
+              <p
+                style={{
+                  margin: "0.25rem 0 0",
+                  color: "#7f8c8d",
+                  textTransform: "capitalize",
+                }}
+              >
+                {getEffectivePlan(user) || "No active plan"}
+              </p>
             </div>
             <div>
               <strong style={{ color: "#2c3e50" }}>Subscription Status</strong>
-              <p style={{ margin: "0.25rem 0 0", color: "#7f8c8d", textTransform: "capitalize" }}>{user?.subscriptionStatus || "inactive"}</p>
+              <p
+                style={{
+                  margin: "0.25rem 0 0",
+                  color: "#7f8c8d",
+                  textTransform: "capitalize",
+                }}
+              >
+                {getSubscriptionStatusLabel(user)}
+              </p>
             </div>
             <div>
               <strong style={{ color: "#2c3e50" }}>Expires At</strong>

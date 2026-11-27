@@ -6,8 +6,12 @@ const {
   PAID_PLANS,
   PLANS,
   addMonths,
+  getPublicPlanCatalog,
   normalizePlan,
 } = require("../services/subscription");
+const {
+  validatePaystackAmountAndCurrency,
+} = require("../services/paystackVerification");
 
 const router = express.Router();
 
@@ -27,8 +31,32 @@ const getPaystackSecretKey = () => {
   return secretKey;
 };
 
-const getFrontendUrl = () =>
-  process.env.FRONTEND_URL || process.env.CLIENT_URL || "http://localhost:3000";
+const getFrontendUrl = () => {
+  const candidate = process.env.FRONTEND_URL ||
+    (process.env.NODE_ENV === "production" ? "" : process.env.CLIENT_URL || "http://localhost:3000");
+  try {
+    const url = new URL(candidate);
+    if (process.env.NODE_ENV === "production" && url.protocol !== "https:") return "";
+    return url.origin;
+  } catch (_) {
+    return "";
+  }
+};
+
+const isPaystackCheckoutConfigured = () => Boolean(
+  process.env.PNEOFLOW_ENABLE_PAYSTACK_CHECKOUT === "true" &&
+  process.env.PAYSTACK_SECRET_KEY &&
+  getFrontendUrl(),
+);
+
+router.get("/plans", (_req, res) => {
+  return res.json({
+    plans: getPublicPlanCatalog({
+      paystackConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY && getFrontendUrl()),
+      checkoutEnabled: process.env.PNEOFLOW_ENABLE_PAYSTACK_CHECKOUT === "true",
+    }),
+  });
+});
 
 router.post(
   "/initialize",
@@ -40,6 +68,14 @@ router.post(
       throw createPaymentError("Choose a paid plan to upgrade.");
     }
 
+    if (!isPaystackCheckoutConfigured()) {
+      throw createPaymentError("Basic and Plus checkout is not enabled yet.", 503);
+    }
+
+    if (!getFrontendUrl()) {
+      throw createPaymentError("Production checkout callback URL is not configured.", 503);
+    }
+
     const planConfig = PLANS[plan];
     const response = await fetch(`${PAYSTACK_BASE_URL}/transaction/initialize`, {
       method: "POST",
@@ -49,7 +85,7 @@ router.post(
       },
       body: JSON.stringify({
         email: req.user.email,
-        amount: planConfig.amount,
+        amount: planConfig.prices.NGN,
         callback_url: `${getFrontendUrl()}/pricing`,
         metadata: {
           userId: req.user.id,
@@ -59,25 +95,15 @@ router.post(
     });
 
     const data = await response.json().catch(() => ({}));
-    console.log("Paystack initialize backend response:", {
-      ok: response.ok,
-      status: response.status,
-      paystackStatus: data.status,
-      message: data.message,
-      reference: data.data?.reference,
-    });
-
     if (!response.ok || !data.status) {
       throw createPaymentError(
-        data.message || "Could not initialize payment.",
+        "Could not initialize payment with the provider.",
         response.status >= 500 ? 502 : 400,
       );
     }
 
     const authorizationUrl = data.data?.authorization_url;
     const reference = data.data?.reference;
-
-    console.log("Paystack authorization_url before returning:", authorizationUrl);
 
     if (!authorizationUrl || !reference) {
       throw createPaymentError("Paystack did not return a checkout URL.", 502);
@@ -112,7 +138,7 @@ router.get(
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.status) {
       throw createPaymentError(
-        data.message || "Could not verify payment.",
+        "Could not verify payment with the provider.",
         response.status >= 500 ? 502 : 400,
       );
     }
@@ -132,22 +158,54 @@ router.get(
       });
     }
 
-    const user = await prisma.user.update({
-      where: { id: req.user.id },
-      data: {
-        plan,
-        subscriptionStatus: "active",
-        expiresAt: addMonths(new Date(), 1),
-      },
-      select: {
-        id: true,
-        email: true,
-        plan: true,
-        subscriptionStatus: true,
-        expiresAt: true,
-        createdAt: true,
-      },
-    });
+    if (transaction.reference !== reference) {
+      throw createPaymentError("Payment reference did not match.", 400);
+    }
+
+    validatePaystackAmountAndCurrency(transaction, PLANS[plan].prices.NGN);
+
+    const paidAt = new Date(transaction.paid_at);
+    if (!transaction.paid_at || !Number.isFinite(paidAt.getTime())) {
+      throw createPaymentError("Verified payment timestamp was missing.", 502);
+    }
+
+    let user;
+    try {
+      user = await prisma.$transaction(async (tx) => {
+        await tx.payment.create({
+          data: {
+            provider: "paystack",
+            reference,
+            userId: req.user.id,
+            plan,
+            amount: Number(transaction.amount),
+            currency: transaction.currency || null,
+          },
+        });
+
+        return tx.user.update({
+          where: { id: req.user.id },
+          data: {
+            plan,
+            subscriptionStatus: "active",
+            expiresAt: addMonths(paidAt, 1),
+          },
+          select: {
+            id: true,
+            email: true,
+            plan: true,
+            subscriptionStatus: true,
+            expiresAt: true,
+            createdAt: true,
+          },
+        });
+      });
+    } catch (error) {
+      if (error.code === "P2002") {
+        throw createPaymentError("This payment has already been applied.", 409);
+      }
+      throw error;
+    }
 
     return res.json({
       success: true,

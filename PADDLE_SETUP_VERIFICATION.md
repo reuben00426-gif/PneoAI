@@ -1,3 +1,5 @@
+> **Superseded for the current PneoFlow release:** Paddle checkout and webhooks are disabled. Do not follow the enablement steps in this historical guide; use `PNEOFLOW_RAILWAY_NETLIFY_RELEASE.md`.
+
 # 🎯 PADDLE PAYMENT INTEGRATION - IMPLEMENTATION COMPLETE
 
 **Date Completed:** June 3, 2026  

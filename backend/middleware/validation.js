@@ -55,10 +55,37 @@ const validateAutomationBody = (req, res, next) => {
       throw createValidationError("Trigger type is invalid");
     }
 
+    const name = sanitizeString(req.body?.name, "Automation name", 100);
+    const trigger = sanitizeString(req.body?.trigger, "Trigger", 100);
+    const action = sanitizeString(req.body?.action, "Action", 500);
+    let actionType;
+    let actionPayload;
+
+    if (action.startsWith("{") && action.endsWith("}")) {
+      let parsed;
+      try { parsed = JSON.parse(action); } catch (_) { throw createValidationError("Action must be valid JSON or type:payload text"); }
+      actionType = String(parsed?.type || "message").trim().toLowerCase();
+      actionPayload = parsed?.payload ?? parsed?.message ?? parsed?.text ?? parsed?.body ?? parsed?.value;
+    } else {
+      const separator = action.indexOf(":");
+      actionType = separator < 0 ? "message" : action.slice(0, separator).trim().toLowerCase();
+      actionPayload = separator < 0 ? action : action.slice(separator + 1).trim();
+    }
+
+    if (!["log", "save_log", "message", "reply"].includes(actionType)) {
+      throw createValidationError("Action type is not supported");
+    }
+    if (typeof actionPayload !== "string" || !actionPayload.trim()) {
+      throw createValidationError("Action payload is required");
+    }
+    if (["message", "reply"].includes(actionType) && triggerType !== "whatsapp_message") {
+      throw createValidationError("Message delivery is only available for WhatsApp triggers");
+    }
+
     req.validatedBody = {
-      name: sanitizeString(req.body?.name, "Automation name", 100),
-      trigger: sanitizeString(req.body?.trigger, "Trigger", 100),
-      action: sanitizeString(req.body?.action, "Action", 500),
+      name,
+      trigger,
+      action,
       triggerType,
     };
     return next();

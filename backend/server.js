@@ -1,9 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const compression = require("compression");
-const dotenv = require("dotenv");
-
-dotenv.config();
+require("./config/loadEnv");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -18,7 +16,8 @@ const {
 // =========================
 // QUEUE IMPORT
 // =========================
-const { initializeQueues, isQueueReady } = require("./queue/service");
+const { initializeQueues, isQueueReady, closeQueues } = require("./queue/service");
+const { redis } = require("./queue/config");
 
 // =========================
 // TRUST PROXY
@@ -51,10 +50,10 @@ if (TRUST_PROXY) {
 app.use(compression());
 
 const corsOrigins = isProduction
-  ? [
-      process.env.FRONTEND_URL || "https://yourdomain.com",
-      process.env.API_BASE_URL || "https://api.yourdomain.com",
-    ].filter(Boolean)
+  ? (process.env.CORS_ORIGINS || process.env.FRONTEND_URL || "")
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean)
   : [
       "http://localhost:3000",
       "http://127.0.0.1:3000",
@@ -117,6 +116,8 @@ const paddleWebhookRoutes = require("./routes/paddle-webhook");
 const webhookRoutes = require("./routes/webhooks");
 const whatsappRoutes = require("./routes/whatsapp");
 const settingsRoutes = require("./routes/settings");
+const businessRoutes = require("./routes/business");
+const supportRoutes = require("./routes/support");
 const errorHandler = require("./middleware/errorHandler");
 
 app.use("/auth", authRoutes);
@@ -128,11 +129,31 @@ app.use("/paddle", paddleWebhookRoutes);
 app.use("/webhooks", webhookRoutes);
 app.use("/whatsapp", whatsappRoutes);
 app.use("/settings", settingsRoutes);
+app.use("/business", businessRoutes);
+app.use("/support", supportRoutes);
 
 // =========================
 // HEALTH CHECK
 // =========================
-app.get("/health", (req, res) => {
+app.get("/health/live", (_req, res) => {
+  res.json({ status: "ok" });
+});
+
+app.get("/readyz", async (_req, res) => {
+  const checks = { database: false, redis: false, queues: isQueueReady() };
+  try {
+    const prisma = require("./prismaClient");
+    await prisma.$queryRaw`SELECT 1`;
+    checks.database = true;
+  } catch (_) {}
+  try {
+    checks.redis = (await redis.ping()) === "PONG";
+  } catch (_) {}
+  const ready = checks.database && checks.redis && checks.queues;
+  res.status(ready ? 200 : 503).json({ status: ready ? "ready" : "not_ready", checks });
+});
+
+app.get("/health", (_req, res) => {
   res.json({
     status: "ok",
     queueReady: isQueueReady(),
@@ -158,27 +179,31 @@ app.use(errorHandler);
 const startServer = async () => {
   try {
     await initializeQueues();
-    console.log("Queue system fully ready");
 
     const server = app.listen(PORT, () => {
       console.log(`Backend listening on port ${PORT} (${NODE_ENV} mode)`);
     });
 
     // Graceful shutdown
-    process.on("SIGTERM", async () => {
-      console.log("SIGTERM received: shutting down gracefully");
-
+    let shuttingDown = false;
+    const shutdown = async (signal) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.log(`${signal} received: shutting down gracefully`);
       server.close(async () => {
         try {
+          await closeQueues();
           const prisma = require("./prismaClient");
           await prisma.$disconnect();
-        } catch (e) {}
-
-        process.exit(0);
+        } finally {
+          process.exit(0);
+        }
       });
-    });
+    };
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
   } catch (error) {
-    console.error("Fatal server error:", error);
+    console.error("Fatal server error:", { code: error.code || error.name || "startup_error" });
     process.exit(1);
   }
 };

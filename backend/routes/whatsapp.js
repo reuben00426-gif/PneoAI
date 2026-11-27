@@ -9,6 +9,7 @@ const {
 } = require("../services/whatsapp");
 const { redis } = require("../queue/config");
 const { getPlanConfig } = require("../services/subscription");
+const { whatsappLimiter } = require("../middleware/rateLimiter");
 
 const router = express.Router();
 const whatsappTriggerTypes = ["whatsapp_message", "whatsapp"];
@@ -39,7 +40,6 @@ const automationMatchesMessage = (automation, message) => {
 };
 
 router.use((req, res, next) => {
-  console.log("WHATSAPP ROUTER HIT:", req.method, req.originalUrl);
   next();
 });
 
@@ -58,6 +58,7 @@ router.get("/webhook", (req, res) => {
 
 router.post(
   "/webhook",
+  whatsappLimiter,
   asyncHandler(async (req, res) => {
     if (!req.body) {
       return res.sendStatus(200);
@@ -98,13 +99,8 @@ router.post(
         },
       });
     } catch (error) {
-      console.error("WhatsApp automation lookup failed:", error.message);
-      return res.status(200).json({
-        ok: true,
-        processed: incomingMessages.length,
-        queued: 0,
-        error: "Automation lookup failed but webhook acknowledged",
-      });
+      console.error("WhatsApp automation lookup failed");
+      return res.status(503).json({ error: "Webhook processing temporarily unavailable" });
     }
 
     let queued = 0;
@@ -121,19 +117,13 @@ router.post(
           const set = await redis.set(dedupKey, "1", "NX", "EX", 24 * 60 * 60);
           if (!set) {
             duplicates++;
-            console.log("duplicate_event_ignored", {
-              messageId,
-              sender: message.sender,
-            });
+            console.log("duplicate_event_ignored");
             skipped++;
             continue;
           }
         } catch (err) {
-          console.error(
-            "Redis dedupe error for WhatsApp message:",
-            err && err.message ? err.message : err,
-          );
-          // If Redis fails, fall back to processing the message to avoid dropping events
+          console.error("WhatsApp deduplication unavailable; requesting provider retry");
+          return res.status(503).json({ error: "Webhook processing temporarily unavailable" });
         }
       }
       const matches = automations.filter(
@@ -148,24 +138,27 @@ router.post(
         continue;
       }
 
+      let messageQueueFailed = false;
       for (const automation of matches) {
         try {
-          await addAutomationExecutionJob(automation.id, automation.userId, {
+          const queuedJob = await addAutomationExecutionJob(automation.id, automation.userId, {
             source: "whatsapp",
             payload: {
               whatsapp: message,
               webhookReceivedAt: new Date().toISOString(),
             },
           });
-          queued++;
+          if (queuedJob.duplicate) skipped++;
+          else queued++;
         } catch (error) {
           failed++;
-          console.error("WhatsApp automation queue failed:", {
-            automationId: automation.id,
-            sender: message.sender,
-            error: error.message,
-          });
+          messageQueueFailed = true;
+          console.error("WhatsApp automation queue failed:", { automationId: automation.id });
         }
+      }
+      if (messageQueueFailed) {
+        if (messageId) await redis.del(`whatsapp:processed:${messageId}`).catch(() => {});
+        return res.status(503).json({ error: "Webhook processing temporarily unavailable" });
       }
     }
 

@@ -1,7 +1,7 @@
 const prisma = require("../prismaClient");
 const {
+  getEffectivePlan,
   getPlanConfig,
-  isSubscriptionActive,
 } = require("../services/subscription");
 
 const createSubscriptionError = (message, statusCode = 403) => {
@@ -12,12 +12,12 @@ const createSubscriptionError = (message, statusCode = 403) => {
 
 const requireActivePaidSubscription = (featureName) => (req, res, next) => {
   try {
-    if (req.user?.plan !== "free" && isSubscriptionActive(req.user)) {
+    if (getEffectivePlan(req.user)) {
       return next();
     }
 
     throw createSubscriptionError(
-      `${featureName} requires an active Pro or Enterprise subscription.`,
+      `${featureName} requires an active Basic or Plus subscription.`,
     );
   } catch (error) {
     return next(error);
@@ -27,11 +27,14 @@ const requireActivePaidSubscription = (featureName) => (req, res, next) => {
 const enforceAutomationCreationLimit = async (req, res, next) => {
   try {
     const plan = getPlanConfig(req.user);
+    if (!plan.key) {
+      throw createSubscriptionError("Creating automations requires an active Basic or Plus subscription.");
+    }
     const triggerType = req.validatedBody?.triggerType || "manual";
 
     if (triggerType === "whatsapp_message" && !plan.whatsappEnabled) {
       throw createSubscriptionError(
-        "WhatsApp automations require an active Pro or Enterprise subscription.",
+        "WhatsApp automations require a plan with WhatsApp access.",
       );
     }
 
@@ -42,7 +45,7 @@ const enforceAutomationCreationLimit = async (req, res, next) => {
 
       if (count >= plan.automationLimit) {
         throw createSubscriptionError(
-          `Free plan is limited to ${plan.automationLimit} automations. Upgrade to create more.`,
+          `${plan.name} plan is limited to ${plan.automationLimit} automations. Upgrade to create more.`,
         );
       }
     }
@@ -56,6 +59,9 @@ const enforceAutomationCreationLimit = async (req, res, next) => {
 const enforceAutomationRunAccess = (req, res, next) => {
   try {
     const plan = getPlanConfig(req.user);
+    if (!plan.key) {
+      throw createSubscriptionError("Running automations requires an active Basic or Plus subscription.");
+    }
     const triggerType = String(req.automation?.triggerType || "").toLowerCase();
 
     if (
@@ -63,7 +69,7 @@ const enforceAutomationRunAccess = (req, res, next) => {
       !plan.whatsappEnabled
     ) {
       throw createSubscriptionError(
-        "Running WhatsApp automations requires an active Pro or Enterprise subscription.",
+        "Running WhatsApp automations requires a plan with WhatsApp access.",
       );
     }
 

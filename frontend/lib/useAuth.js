@@ -73,6 +73,18 @@ export function AuthProvider({ children }) {
     [isInitialized],
   );
 
+  const completeLogin = useCallback((session) => {
+    if (!session?.token || !session?.user?.id) {
+      throw new Error("Google sign-in returned an invalid session. Please try again.");
+    }
+    setStoredToken(session.token);
+    setToken(session.token);
+    setUser(session.user);
+    setLoading(false);
+    setIsInitialized(true);
+    return session;
+  }, []);
+
   const register = useCallback(async (email, password) => {
     const trimmedEmail = email.trim();
     const trimmedPassword = password.trim();
@@ -152,13 +164,14 @@ export function AuthProvider({ children }) {
       loading,
       isInitialized,
       login,
+      completeLogin,
       register,
       logout,
       refreshUser,
       getUser: refreshUser,
       isAuthenticated: Boolean(token),
     }),
-    [token, user, loading, isInitialized, login, register, logout, refreshUser],
+    [token, user, loading, isInitialized, login, completeLogin, register, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

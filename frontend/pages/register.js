@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useAuth } from "../lib/useAuth";
 import Head from "next/head";
+import GoogleAuthButton from "../components/GoogleAuthButton";
 
 export default function RegisterPage() {
   const [email, setEmail] = useState("");
@@ -11,6 +12,7 @@ export default function RegisterPage() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const router = useRouter();
   const { register, isAuthenticated, isInitialized } = useAuth();
   const registerInProgressRef = useRef(false);
@@ -26,7 +28,7 @@ export default function RegisterPage() {
     event.preventDefault();
 
     // Prevent duplicate submissions
-    if (loading || registerInProgressRef.current) {
+    if (loading || googleLoading || registerInProgressRef.current) {
       return;
     }
 
@@ -66,7 +68,9 @@ export default function RegisterPage() {
       </section>
       <section className="pf-auth-panel">
         <div className="pf-auth-card">
-          <h1>Create your account</h1><p>Start with your email and a secure password.</p>
+          <h1>Create your account</h1><p>Start with Google or create an account using your email.</p>
+          <GoogleAuthButton mode="sign-up" onError={setError} onLoading={setGoogleLoading} disabled={loading} />
+          <div className="pf-auth-divider"><span>or continue with email</span></div>
           <form onSubmit={handleSubmit}>
             <label htmlFor="register-email">Email address<input id="register-email" name="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} disabled={loading} required /></label>
             <label htmlFor="register-password">Password<input id="register-password" name="password" type={showPassword ? "text" : "password"} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={loading} required /></label>
